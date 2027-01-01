@@ -6,7 +6,7 @@ from typing import Any
 
 from collectors.mastodon import collect_mastodon
 from collectors.bluesky import collect_bluesky
-from collectors.buttondown import collect_buttondown
+from collectors.buttondown import buttondown_keys, collect_buttondown
 from collectors.jetpack import collect_jetpack
 from collectors.linkedin import collect_linkedin
 from collectors.linkedin_api import collect_linkedin_api
@@ -138,7 +138,7 @@ def collect_all(
             if not api_key:
                 logger.info("Buttondown: buttondown_api_key not configured — skipping")
                 return
-            data = collect_buttondown(api_key, since=since)
+            data = collect_buttondown(buttondown_keys(config), since=since)
         elif name == "jetpack":
             jetpack_site = config.get("jetpack_site", "")
             jetpack_token = config.get("jetpack_access_token", "")
@@ -192,7 +192,7 @@ def collect_all(
             data = collect_upcoming(
                 jetpack_site=jetpack_site,
                 jetpack_access_token=jetpack_token,
-                buttondown_api_key=buttondown_api_key,
+                buttondown_api_key=buttondown_keys(config) if buttondown_api_key else "",
                 buffer_token=buffer_token,
             )
         elif name == "mentions":

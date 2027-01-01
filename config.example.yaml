@@ -12,6 +12,8 @@ bluesky_handle: yourhandle.bsky.social # full handle including .bsky.social or c
 
 # --- Buttondown ---
 buttondown_api_key: YOUR_BUTTONDOWN_API_KEY
+# Buttondown keys are per newsletter. List Keychain services holding the others' keys:
+# buttondown_keychain_services: [dri-buttondown]
 
 # --- Jetpack / WordPress.com Stats ---
 jetpack_site: yourdomain.com           # your WordPress site domain
