@@ -348,6 +348,55 @@ class TestCollectButtondown:
         assert len(result["newsletters"]) == 1
         assert result["newsletters"][0]["id"] == "e1"
 
+    def test_null_newsletter_key_falls_back_to_account_key(self, respx_mock):
+        # The API now returns "api_key": null on /newsletters; sending "Token None" gave 401.
+        respx_mock.get("https://api.buttondown.email/v1/newsletters").mock(
+            return_value=httpx.Response(200, json={"results": [{"id": "nl1", "name": "n", "api_key": None}]})
+        )
+
+        def emails_handler(request):
+            if request.headers.get("authorization") != "Token apikey":
+                return httpx.Response(401)
+            return httpx.Response(200, json={"results": [self._email("e1", "Issue 1", RECENT)], "next": None})
+
+        respx_mock.get("https://api.buttondown.email/v1/emails").mock(side_effect=emails_handler)
+        respx_mock.get("https://api.buttondown.email/v1/tags").mock(return_value=self.NO_TAGS)
+        respx_mock.get("https://api.buttondown.email/v1/subscribers").mock(
+            return_value=httpx.Response(200, json={"count": 520})
+        )
+        result = collect_buttondown("apikey", since=SINCE)
+        assert len(result["newsletters"]) == 1
+
+    def test_one_key_per_newsletter_are_merged(self, respx_mock):
+        def newsletters_handler(request):
+            key = request.headers.get("authorization")
+            name = {"Token key-a": "A", "Token key-b": "B"}[key]
+            return httpx.Response(200, json={"results": [{"id": name, "name": name, "api_key": None}]})
+
+        def subscribers_handler(request):
+            return httpx.Response(200, json={"count": {"Token key-a": 10, "Token key-b": 20}[request.headers.get("authorization")]})
+
+        respx_mock.get("https://api.buttondown.email/v1/newsletters").mock(side_effect=newsletters_handler)
+        respx_mock.get("https://api.buttondown.email/v1/emails").mock(
+            return_value=httpx.Response(200, json={"results": [], "next": None})
+        )
+        respx_mock.get("https://api.buttondown.email/v1/tags").mock(return_value=self.NO_TAGS)
+        respx_mock.get("https://api.buttondown.email/v1/subscribers").mock(side_effect=subscribers_handler)
+        result = collect_buttondown(["key-a", "key-b"], since=SINCE)
+        assert result["subscriber_counts"] == {"A": 10, "B": 20}
+
+    def test_buttondown_keys_reads_keychain_services(self, monkeypatch):
+        import subprocess
+        from collectors.buttondown import buttondown_keys
+
+        def fake_run(cmd, **kw):
+            found = {"dri-buttondown": "dri-key"}.get(cmd[cmd.index("-s") + 1])
+            return subprocess.CompletedProcess(cmd, 0 if found else 44, stdout=(found or "") + "\n", stderr="")
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        cfg = {"buttondown_api_key": "main", "buttondown_keychain_services": ["dri-buttondown", "missing"]}
+        assert buttondown_keys(cfg) == ["main", "dri-key"]
+
     def test_open_and_click_rates_calculated(self, respx_mock):
         respx_mock.get("https://api.buttondown.email/v1/newsletters").mock(
             return_value=httpx.Response(200, json={"results": [self._newsletter()]})

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import re
 from datetime import datetime
 from typing import Any
@@ -176,8 +177,29 @@ def _collect_buttondown_newsletter(
     return newsletters, subscriber_count, tag_totals, tag_new, confirmed
 
 
+def buttondown_keys(config: dict) -> list[str]:
+    """All Buttondown API keys: `buttondown_api_key`, plus one per macOS Keychain
+    service named in `buttondown_keychain_services` (each newsletter has its own key).
+    Keychain lookups that fail are logged by service name and skipped; keys are never logged."""
+    keys = [config.get("buttondown_api_key", "")]
+    for service in config.get("buttondown_keychain_services") or []:
+        try:
+            out = subprocess.run(
+                ["security", "find-generic-password", "-s", service, "-w"],
+                capture_output=True, text=True, timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("Buttondown: keychain lookup for %s failed: %s", service, type(exc).__name__)
+            continue
+        if out.returncode == 0 and out.stdout.strip():
+            keys.append(out.stdout.strip())
+        else:
+            logger.warning("Buttondown: no keychain item for %s", service)
+    return [k for k in dict.fromkeys(keys) if k]
+
+
 def collect_buttondown(
-    api_key: str,
+    api_key: str | list[str],
     since: datetime | None = None,
 ) -> dict[str, Any] | None:
     """
@@ -196,23 +218,25 @@ def collect_buttondown(
         confirmed_by_nl: dict[str, dict[str, Any]] = {}
 
         with httpx.Client(timeout=30) as client:
-            # Discover all newsletters on the account
-            r = client.get(
-                "https://api.buttondown.email/v1/newsletters",
-                headers={"Authorization": f"Token {api_key}"},
-            )
-            r.raise_for_status()
-            account_newsletters = r.json().get("results", [])
-
-            if not account_newsletters:
-                account_newsletters = [{"name": "default", "api_key": api_key}]
+            # Buttondown keys are now scoped to one newsletter, and /newsletters
+            # returns "api_key": null, so each newsletter needs its own key.
+            keys = [api_key] if isinstance(api_key, str) else [k for k in api_key if k]
+            account_newsletters = []
+            for key in keys:
+                r = client.get(
+                    "https://api.buttondown.email/v1/newsletters",
+                    headers={"Authorization": f"Token {key}"},
+                )
+                r.raise_for_status()
+                found = r.json().get("results", []) or [{"name": "default"}]
+                account_newsletters.extend({**nl, "api_key": nl.get("api_key") or key} for nl in found)
 
             for nl in account_newsletters:
                 # `.get(key, default)` only fires the default on missing key —
                 # a payload with `"name": null` would still return None. Final
                 # `or "default"` catches that and the empty-string case.
                 nl_name = nl.get("name") or nl.get("domain") or nl.get("id") or "default"
-                nl_key = nl.get("api_key", api_key)
+                nl_key = nl["api_key"]
                 try:
                     emails, count, tag_totals, tag_new, confirmed = _collect_buttondown_newsletter(
                         client, nl_name, nl_key, since, use_since

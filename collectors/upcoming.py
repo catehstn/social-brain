@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 def collect_upcoming(
     jetpack_site: str = "",
     jetpack_access_token: str = "",
-    buttondown_api_key: str = "",
+    buttondown_api_key: str | list[str] = "",
     buffer_token: str = "",
 ) -> dict[str, Any] | None:
     """
@@ -58,18 +58,21 @@ def collect_upcoming(
     # --- Buttondown scheduled emails (all newsletters) ---
     if buttondown_api_key:
         try:
-            r = httpx.get(
-                "https://api.buttondown.email/v1/newsletters",
-                headers={"Authorization": f"Token {buttondown_api_key}"},
-                timeout=30,
-            )
-            r.raise_for_status()
-            newsletters = r.json().get("results", [])
+            keys = [buttondown_api_key] if isinstance(buttondown_api_key, str) else [k for k in buttondown_api_key if k]
+            newsletters = []
+            for key in keys:
+                r = httpx.get(
+                    "https://api.buttondown.email/v1/newsletters",
+                    headers={"Authorization": f"Token {key}"},
+                    timeout=30,
+                )
+                r.raise_for_status()
+                newsletters.extend({**nl, "api_key": nl.get("api_key") or key} for nl in r.json().get("results", []))
 
             all_scheduled: list[dict] = []
             for nl in newsletters:
                 nl_name = nl.get("name", nl.get("domain", nl["id"]))
-                nl_key = nl.get("api_key", buttondown_api_key)
+                nl_key = nl["api_key"]
                 try:
                     r = httpx.get(
                         "https://api.buttondown.email/v1/emails",
